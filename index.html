@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>地層 3Dモデル教材</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #eee; font-family: sans-serif; touch-action: none; overscroll-behavior: none; }
+        
+        #ui-panel {
+            position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%);
+            background: rgba(15, 15, 15, 0.9); padding: 15px 20px;
+            border-radius: 12px; color: #fff; box-shadow: 0 8px 16px rgba(0,0,0,0.5);
+            z-index: 100; width: 98%; max-width: 1000px; 
+            display: flex; flex-direction: column; gap: 12px;
+            border: 1px solid #333;
+        }
+        .panel-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #444; padding-bottom: 8px; }
+        .panel-header h3 { margin: 0; font-size: 18px; color: #fff; }
+        #status { font-size: 12px; color: #00ffcc; font-weight: normal; transition: 0.3s; margin-left: 10px; }
+        
+        /* トグルスイッチ用コンテナ */
+        .toggles-group { display: flex; flex-direction: column; gap: 8px; }
+        .toggles { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+        .toggles span { font-size: 13px; color: #aaa; min-width: 40px; font-weight: bold; }
+        .toggles label { font-size: 13px; cursor: pointer; display: flex; align-items: center; gap: 4px; font-weight: bold; }
+        .toggles input[type="checkbox"] { cursor: pointer; accent-color: #00ffcc; width: 14px; height: 14px; }
+        
+        .controls-row { display: flex; flex-direction: column; gap: 8px; }
+
+        /* ボタンが絶対に折り返さない（段落ちしない）ように強制 */
+        .btn-container { 
+            display: flex; 
+            gap: 6px; 
+            justify-content: center; 
+            flex-wrap: nowrap; 
+            overflow-x: auto; 
+            padding-bottom: 2px;
+        }
+        
+        /* min-widthの制限を外し、自動で均等に縮むように変更 */
+        .action-btn { 
+            flex: 1 1 auto; 
+            padding: 10px 4px; 
+            background: #333; 
+            color: #fff; 
+            border: 1px solid #555; 
+            border-radius: 6px; 
+            cursor: pointer; 
+            font-weight: bold; 
+            transition: all 0.2s; 
+            font-size: 12px; 
+            white-space: nowrap; 
+            text-align: center; 
+        }
+        
+        .action-btn:hover { background: #555; border-color: #888; }
+        .action-btn.active { background: #00ffcc; color: #000; border-color: #00ffcc; }
+
+        /* スクロールバーを見えなくする（スマホ等の横スワイプ用） */
+        .btn-container::-webkit-scrollbar { display: none; }
+        .btn-container { -ms-overflow-style: none; scrollbar-width: none; }
+
+        /* コンパスのデザイン */
+        #compass-container {
+            position: absolute; top: 20px; right: 20px;
+            width: 80px; height: 80px; background: rgba(255, 255, 255, 0.85);
+            border: 2px solid #ccc; border-radius: 50%; z-index: 100;
+            pointer-events: none; box-shadow: 0 4px 10px rgba(0,0,0,0.15);
+            display: flex; align-items: center; justify-content: center;
+        }
+        #compass-disc { position: relative; width: 100%; height: 100%; border-radius: 50%; transition: transform 0.1s ease-out; }
+        .compass-label { position: absolute; font-weight: bold; font-size: 12px; color: #666; }
+        .compass-label.n { top: 4px; left: 50%; transform: translateX(-50%); color: #ff4444; font-size: 14px; }
+        .compass-label.s { bottom: 4px; left: 50%; transform: translateX(-50%); }
+        .compass-label.e { right: 6px; top: 50%; transform: translateY(-50%); }
+        .compass-label.w { left: 6px; top: 50%; transform: translateY(-50%); }
+        
+        #compass-arrow { 
+            position: absolute; 
+            width: 8px; 
+            height: 46px; 
+            display: flex; 
+            flex-direction: column; 
+            pointer-events: none; 
+        }
+        #compass-arrow::before {
+            content: "";
+            width: 0; height: 0;
+            border-left: 4px solid transparent;
+            border-right: 4px solid transparent;
+            border-bottom: 23px solid #ff3333;
+        }
+        #compass-arrow::after {
+            content: "";
+            width: 0; height: 0;
+            border-left: 4px solid transparent;
+            border-right: 4px solid transparent;
+            border-top: 23px solid #333333;
+        }
+    </style>
+    <!-- Three.js のインポートマップ -->
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+</head>
+<body>
+
+    <!-- UIパネル -->
+    <div id="ui-panel">
+        <div class="panel-header">
+            <h3>地層モデル <span id="status">読込中(0/6)...</span></h3>
+        </div>
+        
+        <div class="toggles-group">
+            <div class="toggles">
+                <span>地層：</span>
+                <label><input type="checkbox" class="l-toggle" data-l="A" checked> <span style="color:#ffb6c1;">■A層</span></label>
+                <label><input type="checkbox" class="l-toggle" data-l="B" checked> <span style="color:#87ceeb;">■B層</span></label>
+                <label><input type="checkbox" class="l-toggle" data-l="C" checked> <span style="color:#ffd700;">■C層</span></label>
+                <label><input type="checkbox" class="l-toggle" data-l="D" checked> <span style="color:#98fb98;">■D層</span></label>
+                <label><input type="checkbox" class="l-toggle" data-l="E" checked> <span style="color:#ff7f50;">■E層</span></label>
+                <label><input type="checkbox" class="l-toggle" data-l="F" checked> <span style="color:#dda0dd;">■F層</span></label>
+            </div>
+        </div>
+        
+        <div class="controls-row">
+            <div class="btn-container">
+                <button id="view-top-btn" class="action-btn view-btn">真上から見る</button>
+                <button id="view-north-btn" class="action-btn view-btn">北側から見る</button>
+                <button id="view-south-btn" class="action-btn view-btn">南側から見る</button>
+                <button id="view-east-btn" class="action-btn view-btn">東側から見る</button>
+                <button id="view-west-btn" class="action-btn view-btn">西側から見る</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- コンパス -->
+    <div id="compass-container">
+        <div id="compass-disc">
+            <div class="compass-label n">N</div>
+            <div class="compass-label e">E</div>
+            <div class="compass-label s">S</div>
+            <div class="compass-label w">W</div>
+        </div>
+        <div id="compass-arrow"></div>
+    </div>
+
+    <!-- メインスクリプト -->
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+        // 1. シーンと背景の設定
+        const scene = new THREE.Scene();
+        
+        const createGradientBackground = () => {
+            const canvas = document.createElement('canvas');
+            canvas.width = 256; canvas.height = 256;
+            const ctx = canvas.getContext('2d');
+            const gradient = ctx.createLinearGradient(0, 0, 0, 256);
+            gradient.addColorStop(0, '#a1d9ff'); // 空の色
+            gradient.addColorStop(0.5, '#ffffff'); // 地平線
+            gradient.addColorStop(1, '#e2e8f0'); // 地面の色
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, 256, 256);
+            return new THREE.CanvasTexture(canvas);
+        };
+        scene.background = createGradientBackground();
+        scene.fog = new THREE.Fog(0xeeeeee, 200, 5000); 
+
+        function createTextSprite(text, color) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 128; canvas.height = 64;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = color || "#000000"; 
+            ctx.font = "bold 48px sans-serif";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(text, 64, 32);
+            const texture = new THREE.CanvasTexture(canvas);
+            return new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, depthTest: false }));
+        }
+
+        // 2. カメラとレンダラーの設定
+        const aspect = window.innerWidth / window.innerHeight;
+        const perspCamera = new THREE.PerspectiveCamera(45, aspect, 1, 10000);
+        let orthoCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, -5000, 5000);
+        let activeCamera = perspCamera; 
+        
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        // 3. コントロール（マウス操作）の制限設定
+        const controls = new OrbitControls(activeCamera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.05;
+        controls.enablePan = false; 
+        // 視点が下に行けるように制限を緩和（真下から見上げる直前まで許可し、天地逆転による目眩を防ぐ）
+        controls.maxPolarAngle = Math.PI - 0.05;
+
+        // 4. 照明の設定
+        scene.add(new THREE.AmbientLight(0xffffff, 1.2)); 
+        const dirLight = new THREE.DirectionalLight(0xffffff, 0.7); 
+        scene.add(dirLight);
+
+        // 5. モデル定義とデータ管理
+        // 全体を180度反転させた後にA層が南東(+X, +Z)に来るように、ダミー初期位置の傾きを逆に定義
+        const modelDefinitions = [
+            { name: 'A-5.glb', l: 'A', fallbackPos: [-25, 5, -10] },
+            { name: 'B-5.glb', l: 'B', fallbackPos: [-15, 5, -6] },
+            { name: 'C-5.glb', l: 'C', fallbackPos: [-5, 5, -2] },
+            { name: 'D-5.glb', l: 'D', fallbackPos: [5, 5, 2] },
+            { name: 'E-5.glb', l: 'E', fallbackPos: [15, 5, 6] },
+            { name: 'F-5.glb', l: 'F', fallbackPos: [25, 5, 10] }
+        ];
+
+        // 地層オブジェクト全体を包括して180度一括回転させるためのグループ
+        const chisoGroup = new THREE.Group();
+        scene.add(chisoGroup);
+        // z軸（Three.jsでの高さ軸にあたるY軸）を中心に180度回転させて配置
+        chisoGroup.rotation.y = Math.PI;
+
+        const loader = new GLTFLoader();
+        const loadedModels = []; 
+        let maxDimGlobal = 100;
+        let centerGlobal = new THREE.Vector3(0,0,0);
+        let loadedCount = 0;
+
+        const viewState = {
+            l: { 'A': true, 'B': true, 'C': true, 'D': true, 'E': true, 'F': true }
+        };
+
+        const isLocal = window.location.protocol === 'file:';
+
+        // 6. ダミーモデル生成関数
+        function createDummyModel(def) {
+            const geo = new THREE.BoxGeometry(14, 9.8, 14);
+            
+            let colorHex = 0xcccccc;
+            if(def.l === 'A') colorHex = 0xffb6c1; 
+            if(def.l === 'B') colorHex = 0x87ceeb; 
+            if(def.l === 'C') colorHex = 0xffd700; 
+            if(def.l === 'D') colorHex = 0x98fb98; 
+            if(def.l === 'E') colorHex = 0xff7f50; 
+            if(def.l === 'F') colorHex = 0xdda0dd; 
+            
+            const matColor = new THREE.Color(colorHex);
+            
+            const mat = new THREE.MeshPhongMaterial({ color: matColor, specular: 0x000000, shininess: 0 });
+            const mesh = new THREE.Mesh(geo, mat);
+            
+            const edges = new THREE.EdgesGeometry(geo);
+            const line = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0x000000, linewidth: 1 }));
+            mesh.add(line);
+            
+            mesh.position.set(...def.fallbackPos);
+            const group = new THREE.Group();
+            group.add(mesh);
+            
+            // 個々のオブジェクト自身の向きを180度回転（傾きを元に戻す）
+            group.rotation.y = Math.PI;
+            
+            group.scale.set(5, 5, 5);
+            return group;
+        }
+
+        // 7. モデル読み込み処理
+        const loadModel = (def) => {
+            return new Promise((resolve) => {
+                const onComplete = (modelScene) => {
+                    chisoGroup.add(modelScene); 
+                    loadedModels.push({ scene: modelScene, def: def });
+                    loadedCount++;
+                    document.getElementById('status').innerText = `読込中(${loadedCount}/${modelDefinitions.length})...`;
+                    resolve();
+                };
+
+                if (isLocal) {
+                    onComplete(createDummyModel(def));
+                    return;
+                }
+
+                loader.load(def.name, (gltf) => {
+                    const model = gltf.scene;
+                    
+                    // 個々のオブジェクト自身の向きを180度回転（傾きを元に戻す）
+                    model.rotation.y = Math.PI;
+                    model.scale.set(5, 5, 5);
+
+                    const originalMeshes = [];
+                    model.traverse((child) => { if (child.isMesh) originalMeshes.push(child); });
+
+                    originalMeshes.forEach((child) => {
+                        child.frustumCulled = false; 
+                        let originalColor = child.material.color ? child.material.color.clone() : new THREE.Color(0xcccccc);
+                        originalColor.multiplyScalar(1.2);
+
+                        child.material = new THREE.MeshPhongMaterial({
+                            color: originalColor, 
+                            map: child.material.map, 
+                            specular: 0x000000, shininess: 0,
+                            side: THREE.FrontSide
+                        });
+
+                        const edgesGeo = new THREE.EdgesGeometry(child.geometry, 30); 
+                        const edgesMat = new THREE.LineBasicMaterial({ color: 0x333333, linewidth: 1 });
+                        const outlineMesh = new THREE.LineSegments(edgesGeo, edgesMat);
+                        child.add(outlineMesh);
+                    });
+                    
+                    onComplete(model);
+                }, undefined, () => {
+                    onComplete(createDummyModel(def));
+                });
+            });
+        };
+
+        // 全モデルを一括読み込み
+        Promise.all(modelDefinitions.map(def => loadModel(def))).then(() => {
+            chisoGroup.updateMatrixWorld(true);
+
+            const globalBox = new THREE.Box3();
+            loadedModels.forEach(m => globalBox.expandByObject(m.scene));
+
+            if(globalBox.isEmpty()){
+                globalBox.setFromCenterAndSize(new THREE.Vector3(0,0,0), new THREE.Vector3(50,50,50));
+            }
+
+            centerGlobal.copy(globalBox.getCenter(new THREE.Vector3()));
+            const size = globalBox.getSize(new THREE.Vector3());
+            maxDimGlobal = Math.max(size.x, size.y, size.z);
+            if(maxDimGlobal < 10) maxDimGlobal = 50;
+
+            // --- グリッドと方角ラベルの追加 ---
+            const gridWidth = maxDimGlobal * 1.5;
+            const gridHelper = new THREE.GridHelper(gridWidth, 20, 0x888888, 0xcccccc);
+            gridHelper.position.set(centerGlobal.x, globalBox.min.y - 0.1, centerGlobal.z);
+            scene.add(gridHelper);
+
+            const distStr = gridWidth / 2 + maxDimGlobal * 0.05; 
+            const labelY = globalBox.min.y;
+
+            const labelN = createTextSprite("北", "#ff4444"); 
+            labelN.position.set(centerGlobal.x, labelY, centerGlobal.z - distStr);
+            labelN.scale.set(maxDimGlobal*0.15, maxDimGlobal*0.075, 1);
+            scene.add(labelN);
+
+            const labelS = createTextSprite("南", "#000000");
+            labelS.position.set(centerGlobal.x, labelY, centerGlobal.z + distStr);
+            labelS.scale.set(maxDimGlobal*0.15, maxDimGlobal*0.075, 1);
+            scene.add(labelS);
+
+            const labelE = createTextSprite("東", "#000000");
+            labelE.position.set(centerGlobal.x + distStr, labelY, centerGlobal.z);
+            labelE.scale.set(maxDimGlobal*0.15, maxDimGlobal*0.075, 1);
+            scene.add(labelE);
+
+            const labelW = createTextSprite("西", "#000000");
+            labelW.position.set(centerGlobal.x - distStr, labelY, centerGlobal.z);
+            labelW.scale.set(maxDimGlobal*0.15, maxDimGlobal*0.075, 1);
+            scene.add(labelW);
+
+            // 【重要】初期カメラ位置の設定：一般的な地図と同じく南側（+Z）に置いて北（-Z）を見る
+            // 距離を遠ざけるため、倍率を 1.5 から 2.5 に変更
+            const initialTarget = centerGlobal.clone();
+            perspCamera.position.set(initialTarget.x, initialTarget.y + maxDimGlobal * 1.5, initialTarget.z + maxDimGlobal * 2.5);
+            perspCamera.up.set(0, 1, 0);
+            perspCamera.lookAt(initialTarget);
+            controls.target.copy(initialTarget); 
+            controls.update();
+
+            // 平行投影カメラの画角準備（距離を遠ざけるため 1.5 から 2.5 に変更）
+            const frustumSize = maxDimGlobal * 2.5; 
+            const aspect = window.innerWidth / window.innerHeight;
+            orthoCamera.left = frustumSize * aspect / -2;
+            orthoCamera.right = frustumSize * aspect / 2;
+            orthoCamera.top = frustumSize / 2;
+            orthoCamera.bottom = frustumSize / -2;
+            orthoCamera.updateProjectionMatrix();
+
+            dirLight.position.set(centerGlobal.x + maxDimGlobal, centerGlobal.y + maxDimGlobal, centerGlobal.z + maxDimGlobal);
+
+            document.getElementById('status').innerText = '準備完了';
+            document.getElementById('status').style.color = '#55ff55';
+            setTimeout(() => { document.getElementById('status').style.display = 'none'; }, 2000);
+            
+            updateVisibility();
+        });
+
+        // 8. 表示/非表示の切り替えロジック
+        function updateVisibility() {
+            loadedModels.forEach(m => {
+                const isVisible = viewState.l[m.def.l];
+                m.scene.visible = isVisible;
+            });
+        }
+
+        document.querySelectorAll('.l-toggle').forEach(chk => {
+            chk.addEventListener('change', (e) => {
+                viewState.l[e.target.dataset.l] = e.target.checked;
+                updateVisibility();
+            });
+        });
+
+        // 9. カメラ視点変更機能（平行投影）
+        function setOrthographicView(cameraPos, targetPos, clickedBtn) {
+            activeCamera = orthoCamera;
+            controls.object = orthoCamera;
+            
+            // 視界を広げるために 1.5 から 2.5 に変更
+            const frustumSize = maxDimGlobal * 2.5; 
+            const aspect = window.innerWidth / window.innerHeight;
+            orthoCamera.left = frustumSize * aspect / -2;
+            orthoCamera.right = frustumSize * aspect / 2;
+            orthoCamera.top = frustumSize / 2;
+            orthoCamera.bottom = frustumSize / -2;
+            orthoCamera.updateProjectionMatrix();
+            
+            orthoCamera.position.copy(cameraPos);
+            controls.target.copy(targetPos);
+            
+            if (clickedBtn && clickedBtn.id === 'view-top-btn') {
+                orthoCamera.up.set(0, 0, -1);
+            } else {
+                orthoCamera.up.set(0, 1, 0);
+            }
+            
+            orthoCamera.lookAt(targetPos);
+            controls.update();
+
+            document.querySelectorAll('.view-btn').forEach(b => b.classList.remove('active'));
+            if (clickedBtn) clickedBtn.classList.add('active');
+        }
+
+        const handleStandardViewClick = (e, camPosFunc) => {
+            // カメラを遠ざけるために距離の倍率を 1.5 から 2.5 に変更
+            const d = maxDimGlobal * 2.5;
+            const visibleBox = new THREE.Box3();
+            loadedModels.forEach(m => { if(m.scene.visible) visibleBox.expandByObject(m.scene); });
+            const currentTarget = visibleBox.isEmpty() ? centerGlobal.clone() : visibleBox.getCenter(new THREE.Vector3());
+            
+            const camPos = camPosFunc(currentTarget, d);
+            setOrthographicView(camPos, currentTarget, e.target);
+        };
+
+        document.getElementById('view-top-btn').addEventListener('click', (e) => handleStandardViewClick(e, (t, d) => new THREE.Vector3(t.x, t.y + d, t.z)));
+        document.getElementById('view-north-btn').addEventListener('click', (e) => handleStandardViewClick(e, (t, d) => new THREE.Vector3(t.x, t.y, t.z - d)));
+        document.getElementById('view-south-btn').addEventListener('click', (e) => handleStandardViewClick(e, (t, d) => new THREE.Vector3(t.x, t.y, t.z + d)));
+        document.getElementById('view-east-btn').addEventListener('click', (e) => handleStandardViewClick(e, (t, d) => new THREE.Vector3(t.x + d, t.y, t.z)));
+        document.getElementById('view-west-btn').addEventListener('click', (e) => handleStandardViewClick(e, (t, d) => new THREE.Vector3(t.x - d, t.y, t.z)));
+
+        // 10. マウス操作開始時の処理（平行投影から透視投影へ滑らかに復帰）
+        controls.addEventListener('start', () => {
+            if (activeCamera === orthoCamera) {
+                activeCamera = perspCamera;
+                controls.object = perspCamera;
+                
+                document.querySelectorAll('.view-btn').forEach(b => b.classList.remove('active'));
+                
+                // 復帰時の距離計算も 1.5 から 2.5 に変更
+                const d = (maxDimGlobal * 2.5 / 2) / Math.tan(THREE.MathUtils.degToRad(perspCamera.fov / 2));
+                const dir = new THREE.Vector3().subVectors(orthoCamera.position, controls.target).normalize();
+                
+                perspCamera.position.copy(controls.target).add(dir.multiplyScalar(d));
+                perspCamera.up.set(0, 1, 0); 
+                perspCamera.lookAt(controls.target);
+                controls.update();
+            }
+        });
+
+        // 11. アニメーションとコンパスの同期
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+            renderer.render(scene, activeCamera);
+
+            let compassAngle = controls.getAzimuthalAngle();
+            
+            if (activeCamera === orthoCamera && 
+                Math.abs(activeCamera.position.x - controls.target.x) < 0.1 && 
+                Math.abs(activeCamera.position.z - controls.target.z) < 0.1) {
+                compassAngle = 0; 
+            }
+            
+            document.getElementById('compass-disc').style.transform = `rotate(${compassAngle}rad)`;
+        }
+        animate();
+
+        // 12. リサイズ処理
+        window.addEventListener('resize', () => {
+            const aspect = window.innerWidth / window.innerHeight;
+            
+            perspCamera.aspect = aspect;
+            perspCamera.updateProjectionMatrix();
+
+            // 視界の広さを維持するため 1.5 から 2.5 に変更
+            const currentFrustum = maxDimGlobal * 2.5;
+            orthoCamera.left = currentFrustum * aspect / -2;
+            orthoCamera.right = currentFrustum * aspect / 2;
+            orthoCamera.top = currentFrustum / 2;
+            orthoCamera.bottom = currentFrustum / -2;
+            orthoCamera.updateProjectionMatrix();
+
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>
